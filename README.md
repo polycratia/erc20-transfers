@@ -320,6 +320,48 @@ writes a recipient's balance slot from zero pays for a slot the estimate may
 not have seen. Unused gas is refunded; running out is a transaction that pays
 for every opcode it ran and moves nothing.
 
+### The nonce it spends
+
+An account's transactions are mined in nonce order and with no gaps: nonce 8
+waits for nonce 7 however much either of them pays. So the two counts a node
+reports are not interchangeable. `eth_getTransactionCount(alice, "latest")`
+counts what has been mined, `"pending"` that plus what the pool is holding, and
+signing against "latest" while something is still in flight reuses a nonce that
+is already claimed — a replacement nobody meant to make, which either displaces
+the earlier transaction or is dropped as underpriced.
+
+Both are read, because either alone hides something:
+
+```python
+from erc20_transfers import plan_nonces
+
+nonces = plan_nonces(
+    latest=eth_get_transaction_count(alice, "latest"),
+    pending=eth_get_transaction_count(alice, "pending"),
+)
+
+for nonce, step in zip(nonces.allocate(len(plan.steps)), plan.steps):
+    send(token, step.data, nonce=nonce)  # consecutive, in this order
+
+print(nonces.explain())
+# 3 transactions are waiting from nonce 7 up, so nonce 10 is next and cannot
+# be mined before them; replacing nonce 7 is what moves the queue
+```
+
+`nonces.next` is the nonce to sign and `allocate(n)` the consecutive run a
+multi-step send needs — the two approvals of the allowance dance and the
+transfer after them, whose nonces have to be assigned up front since each is
+signed before the one before it is mined. A plan with no steps allocates
+nothing rather than raising.
+
+`in_flight` is the gap between the counts and `blocking_nonce` the oldest nonce
+still waiting. That one is the nonce to replace: a transaction added at
+`nonces.next` joins the back of the queue, while the queue itself only moves
+when its first nonce does. Allocating past the 16 executable slots a pool keeps
+for one account raises `TooManyInFlight`, since a transaction past them is held
+only while the pool has room; a pending count below the mined one raises
+`NonceGap`, as the two reads cannot be of the same account.
+
 ## Tokens that do not follow the standard
 
 ERC-20 is an interface, not an enforcement. Two deviations remain beyond the
