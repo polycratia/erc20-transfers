@@ -176,8 +176,13 @@ def test_status_one_without_a_log_is_how_a_false_return_looks():
 def test_a_transfer_to_someone_else_does_not_confirm_this_one():
     receipt = {"status": 1, "logs": [transfer_log(to=CAROL)]}
 
-    with pytest.raises(NothingMoved):
+    with pytest.raises(NothingMoved) as raised:
         confirm_transfers(receipt, token=DAI, to=BOB)
+
+    # The token being confirmed did move tokens, just not to BOB, and the
+    # unfiltered pass is what still reports it.
+    assert raised.value.tokens == (DAI_LOWER,)
+    assert DAI_LOWER in str(raised.value)
 
 
 def test_nothing_moved_names_the_tokens_the_receipt_did_log():

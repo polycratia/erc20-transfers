@@ -67,7 +67,8 @@ class NothingMoved(RuntimeError):
     receipt did carry, in the order they first appear. Empty means the
     transaction logged no transfer at all, which is what a token returning
     `false` leaves behind; an address other than `token` means tokens moved,
-    just not the ones being confirmed.
+    just not the ones being confirmed, and `token` itself means that contract
+    moved tokens to somebody else.
     """
 
     def __init__(self, *, token: str, to: str, tokens: Sequence[str] = ()) -> None:
@@ -269,9 +270,10 @@ def confirm_transfers(
     Status 0 raises `TransactionReverted`: the call failed and nothing moved.
     Status 1 with no matching log raises `NothingMoved`, which is what a token
     returning `false` without reverting leaves behind - a successful receipt
-    over balances that did not change. That exception carries the distinct
-    tokens whose transfers the receipt did log in `tokens`, which separates a
-    receipt that moved nothing from one that moved something else.
+    over balances that did not change. The logs are read once with no filters,
+    so that exception can carry in `tokens` the distinct contracts whose
+    transfers the receipt did log: that separates a receipt which moved nothing
+    from one which moved something else, or the right token to somebody else.
     Everything else comes back as the logs that credited `to`, usually one,
     more when a transaction pays a recipient in several steps.
     """
@@ -286,14 +288,15 @@ def confirm_transfers(
             "the transaction executed"
         )
 
-    events = find_transfers(receipt["logs"], token=address, to=recipient)
+    moved = find_transfers(receipt["logs"])
+    events = tuple(
+        event for event in moved if event.token == address and event.to == recipient
+    )
     if not events:
         raise NothingMoved(
             token=address,
             to=recipient,
-            tokens=[
-                event.token for event in find_transfers(receipt["logs"])
-            ],
+            tokens=[event.token for event in moved],
         )
 
     return events
