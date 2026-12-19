@@ -69,10 +69,24 @@ class NothingMoved(RuntimeError):
     `false` leaves behind; an address other than `token` means tokens moved,
     just not the ones being confirmed, and `token` itself means that contract
     moved tokens to somebody else.
+
+    `emitters` holds every contract that logged anything at all, transfers
+    included, so the empty case still says what the transaction did instead:
+    the token among them with no `Transfer` from it is the quiet `false`
+    return written out, and an empty `emitters` is a transaction that logged
+    nothing whatsoever.
     """
 
-    def __init__(self, *, token: str, to: str, tokens: Sequence[str] = ()) -> None:
+    def __init__(
+        self,
+        *,
+        token: str,
+        to: str,
+        tokens: Sequence[str] = (),
+        emitters: Sequence[str] = (),
+    ) -> None:
         found = tuple(dict.fromkeys(tokens))
+        logged_by = tuple(dict.fromkeys(emitters))
         message = (
             f"the transaction carries status 1 but no Transfer log in it credited "
             f"{to} in {token}; a token that returns false without reverting looks "
@@ -83,13 +97,23 @@ class NothingMoved(RuntimeError):
                 f"; the Transfer logs the receipt does carry come from "
                 f"{', '.join(found)}"
             )
+        elif logged_by:
+            message += (
+                f"; the receipt carries no Transfer log at all, only logs from "
+                f"{', '.join(logged_by)}, which is how a false return reads - the "
+                f"call ran, logged something else and moved nothing"
+            )
         else:
-            message += "; the receipt carries no Transfer log at all"
+            message += (
+                "; the receipt carries no Transfer log at all, and no log of any "
+                "kind to say what it did instead"
+            )
 
         super().__init__(message)
         self.token = token
         self.to = to
         self.tokens = found
+        self.emitters = logged_by
 
 
 @dataclass(frozen=True, slots=True)
@@ -161,6 +185,26 @@ def _is_transfer_log(log: Mapping[str, Any]) -> bool:
         return _word(topics[0], "topic 0") == TRANSFER_TOPIC
     except NotATransferLog:
         return False
+
+
+def _emitters(logs: Sequence[Mapping[str, Any]]) -> tuple[str, ...]:
+    """The distinct contracts a receipt's logs came from, in order of appearance.
+
+    A log whose address is missing or unreadable is passed over the way an
+    event this package does not decode is: the point of this list is what the
+    transaction did touch, not a second validation of the receipt.
+    """
+    found = []
+    for log in logs:
+        address = log.get("address")
+        if not isinstance(address, str):
+            continue
+        try:
+            found.append(normalize_address(address))
+        except ValueError:
+            continue
+
+    return tuple(dict.fromkeys(found))
 
 
 def decode_transfer_log(log: Mapping[str, Any]) -> TransferEvent:
@@ -272,8 +316,10 @@ def confirm_transfers(
     returning `false` without reverting leaves behind - a successful receipt
     over balances that did not change. The logs are read once with no filters,
     so that exception can carry in `tokens` the distinct contracts whose
-    transfers the receipt did log: that separates a receipt which moved nothing
-    from one which moved something else, or the right token to somebody else.
+    transfers the receipt did log and in `emitters` the ones that logged
+    anything at all: that separates a receipt which moved nothing from one
+    which moved something else, or the right token to somebody else, and names
+    what the transaction touched even when it logged no transfer.
     Everything else comes back as the logs that credited `to`, usually one,
     more when a transaction pays a recipient in several steps.
     """
@@ -297,6 +343,7 @@ def confirm_transfers(
             token=address,
             to=recipient,
             tokens=[event.token for event in moved],
+            emitters=_emitters(receipt["logs"]),
         )
 
     return events

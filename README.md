@@ -239,6 +239,12 @@ transaction logged no transfer at all, which is what a `false` return looks
 like, and some other address when tokens moved but not the ones being
 confirmed — a transfer sent to the wrong contract reads that way.
 
+`NothingMoved.emitters` names every contract that logged anything at all, so
+that empty case still says what the transaction did instead. The token among
+them with no `Transfer` from it is the quiet `false` return written out: the
+call reached the contract, the contract logged something else, and no balance
+changed. An empty `emitters` is a transaction that logged nothing whatsoever.
+
 The pieces work on their own too:
 `find_transfers(logs, token=..., to=...)` picks the transfers out of a receipt
 that touched several contracts and passes over every other event, and

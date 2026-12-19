@@ -169,8 +169,31 @@ def test_status_one_without_a_log_is_how_a_false_return_looks():
     assert raised.value.token == DAI_LOWER
     assert raised.value.to == BOB
     assert raised.value.tokens == ()
+    # The token itself logged, and what it logged was not a Transfer.
+    assert raised.value.emitters == (DAI_LOWER,)
     assert "status 1" in str(raised.value)
     assert "no Transfer log at all" in str(raised.value)
+    assert DAI_LOWER in str(raised.value)
+
+
+def test_the_empty_case_names_every_contract_that_did_log():
+    receipt = {"status": 1, "logs": [approval_log(), nft_transfer_log()]}
+
+    with pytest.raises(NothingMoved) as raised:
+        confirm_transfers(receipt, token=DAI, to=BOB)
+
+    assert raised.value.tokens == ()
+    assert raised.value.emitters == (DAI_LOWER, NFT)
+    assert NFT in str(raised.value)
+    assert "false return" in str(raised.value)
+
+
+def test_a_receipt_that_logged_nothing_at_all_says_that_instead():
+    with pytest.raises(NothingMoved) as raised:
+        confirm_transfers({"status": 1, "logs": []}, token=DAI, to=BOB)
+
+    assert raised.value.emitters == ()
+    assert "no log of any kind" in str(raised.value)
 
 
 def test_a_transfer_to_someone_else_does_not_confirm_this_one():
@@ -201,6 +224,7 @@ def test_nothing_moved_names_the_tokens_the_receipt_did_log():
         confirm_transfers(receipt, token=DAI, to=BOB)
 
     assert raised.value.tokens == (USDT_LOWER, DAI_LOWER)
+    assert raised.value.emitters == (DAI_LOWER, USDT_LOWER, NFT)
     assert USDT_LOWER in str(raised.value)
 
 
